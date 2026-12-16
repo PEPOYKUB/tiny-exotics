@@ -17,7 +17,7 @@ html, body { margin: 0; height: 100%; background: #c98a54; overflow: hidden; tou
 #twine b { position: absolute; left: 0; top: 14px; height: 6px; width: 0; background: #7d5635; }
 #twine u { position: absolute; left: 0; top: 3px; width: 28px; height: 28px; margin-left: -14px; border-radius: 50%; background: #b5432f; }
 #name { position: fixed; display: none; border: 0; margin: 0; padding: 0; background: transparent; color: transparent; caret-color: transparent; outline: none; font-size: 16px; text-align: center; }
-#login { position: fixed; display: none; border: 0; margin: 0; padding: 0; background: transparent; outline: none; cursor: pointer; }
+#login, #erase, #privacy { position: fixed; display: none; border: 0; margin: 0; padding: 0; background: transparent; outline: none; cursor: pointer; }
 #notice { display: none; max-width: 300px; margin-top: 26px; font-size: 16px; line-height: 1.6; text-align: center; }
 </style>
 <link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
@@ -28,6 +28,8 @@ html, body { margin: 0; height: 100%; background: #c98a54; overflow: hidden; tou
 <canvas id="canvas"></canvas>
 <input id="name" maxlength="12" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="ชื่อน้อง">
 <button id="login" aria-label="เข้าด้วย Google"></button>
+<button id="erase" aria-label="ลบบัญชีเลย"></button>
+<a id="privacy" href="privacy.html" target="_blank" rel="noopener" aria-label="นโยบายความเป็นส่วนตัว"></a>
 <div id="loading">
 	<div id="print"><img src="loading.png" alt=""><p>กำลังปลุกน้อง</p></div>
 	<div id="twine"><i></i><b id="done"></b><u id="bead"></u></div>
@@ -53,7 +55,7 @@ const nameField = (function () {
 }());
 
 (function () {
-	const engine = new Engine({"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":43596192,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
+	const engine = new Engine({"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":43598368,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
 	const notice = document.getElementById('notice');
 
 	function fail(err) {

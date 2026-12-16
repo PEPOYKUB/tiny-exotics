@@ -12,7 +12,8 @@ const account = (function () {
 	let tell = () => {};
 	let sdk = null;
 	let loading = false;
-	const button = document.getElementById("login");
+	// การส่งที่ยังค้างอยู่ ต้องรอให้จบก่อนลบบัญชี
+	let pushing = Promise.resolve();
 
 	function send(kind, data) { tell(kind, JSON.stringify(data || {})); }
 
@@ -21,6 +22,7 @@ const account = (function () {
 		const code = String((err && err.code) || "");
 		if (code.includes("popup-closed") || code.includes("cancelled-popup")) return "closed";
 		if (code.includes("popup-blocked")) return "blocked";
+		if (code.includes("user-mismatch")) return "mismatch";
 		if (!navigator.onLine || code.includes("network") || code.includes("unavailable") || err instanceof TypeError) return "offline";
 		return "other";
 	}
@@ -55,14 +57,42 @@ const account = (function () {
 
 	function place() { return sdk.store.doc(sdk.db, "saves", sdk.gate.currentUser.uid); }
 
-	// ต้องเรียก signInWithPopup ทันทีในการแตะ ไม่งั้น Safari บังหน้าต่าง
-	button.addEventListener("click", () => {
+	function google(options) {
+		const provider = new sdk.auth.GoogleAuthProvider();
+		provider.setCustomParameters(options);
+		return provider;
+	}
+
+	// หน้าต่าง Google ต้องเปิดทันทีในการแตะ ไม่งั้น Safari บังไว้
+	document.getElementById("login").addEventListener("click", () => {
 		if (!sdk) return;
-		const google = new sdk.auth.GoogleAuthProvider();
-		google.setCustomParameters({ prompt: "select_account" });
-		const opened = sdk.auth.signInWithPopup(sdk.gate, google);
+		const opened = sdk.auth.signInWithPopup(sdk.gate, google({ prompt: "select_account" }));
 		send("signing");
 		attempt(() => opened);
+	});
+
+	// ให้ยืนยันกับ Google อีกครั้งก่อนลบ กันคนอื่นที่ยืมเครื่องมากดลบ และ Firebase ก็บังคับ
+	document.getElementById("erase").addEventListener("click", () => {
+		const user = sdk && sdk.gate.currentUser;
+		if (!user) return;
+		const opened = sdk.auth.reauthenticateWithPopup(user, google({ login_hint: user.email || "" }));
+		send("erasing");
+		attempt(async () => {
+			await opened;
+			await pushing;
+			await sdk.store.deleteDoc(place());
+			// เน็ตสะดุดตรงนี้จะเหลือชื่อกับอีเมลค้างไว้ จึงลองซ้ำ
+			for (let left = 3; ; left--) {
+				try {
+					await sdk.auth.deleteUser(user);
+					break;
+				} catch (err) {
+					if (left === 0) throw err;
+					await new Promise((done) => setTimeout(done, 1500));
+				}
+			}
+			send("erased");
+		});
 	});
 
 	document.addEventListener("visibilitychange", () => send(document.hidden ? "hidden" : "shown"));
@@ -74,11 +104,11 @@ const account = (function () {
 			if (embedded()) send("error", { what: "embedded" });
 			else attempt(load);
 		},
-		cover(x, y, w, h) {
+		cover(id, x, y, w, h) {
 			const c = document.getElementById("canvas").getBoundingClientRect();
-			button.style.cssText = `display:block;left:${c.left + x * c.width}px;top:${c.top + y * c.height}px;width:${w * c.width}px;height:${h * c.height}px`;
+			document.getElementById(id).style.cssText = `display:block;left:${c.left + x * c.width}px;top:${c.top + y * c.height}px;width:${w * c.width}px;height:${h * c.height}px`;
 		},
-		uncover() { button.style.display = "none"; },
+		uncover(id) { document.getElementById(id).style.display = "none"; },
 		fetch() {
 			attempt(async () => {
 				const found = await sdk.store.getDoc(place());
@@ -87,7 +117,7 @@ const account = (function () {
 			});
 		},
 		push(rev, save, by, old) {
-			attempt(async () => {
+			pushing = attempt(async () => {
 				let clash = null;
 				await sdk.store.runTransaction(sdk.db, async (step) => {
 					const found = await step.get(place());
