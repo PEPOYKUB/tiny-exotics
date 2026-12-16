@@ -6,6 +6,7 @@ const account = (function () {
 		authDomain: "petgame-6bd10.firebaseapp.com",
 		projectId: "petgame-6bd10",
 		appId: "1:240650356645:web:3e7fb058fd554bc827ca4c",
+		messagingSenderId: "240650356645",
 	};
 	const SDK = "https://www.gstatic.com/firebasejs/13.5.1/firebase-";
 
@@ -14,6 +15,21 @@ const account = (function () {
 	let loading = false;
 	// การส่งที่ยังค้างอยู่ ต้องรอให้จบก่อนลบบัญชี
 	let pushing = Promise.resolve();
+	// ชื่อของเครื่องนี้ และส่วนแจ้งเตือนซึ่งโหลดเมื่อใช้เท่านั้น
+	let me = "";
+	let post = null;
+	let renewed = false;
+	// เพิ่มทุกครั้งที่ปิดแจ้งเตือน การลงทะเบียนที่ค้างจากก่อนหน้าจะได้ไม่เปิดกลับมาเอง
+	let silenced = 0;
+	// บัญชีที่เปิดอยู่จดเครื่องนี้ไว้ในรายชื่อรับข้อความไหม และงานที่ยังไม่จบของรายชื่อกับตัวรับ
+	let listed = false;
+	let editing = Promise.resolve();
+	let unhooking = Promise.resolve();
+	// จำไว้ว่ากำลังลบบัญชีไหน ถ้าปิดแท็บกลางคันจะได้ลบต่อให้จบ
+	const ERASING = "tiny-exotics-erasing";
+	// ใครล็อกอินอยู่ในแท็บนี้ และแท็บนี้เป็นคนสั่งให้ออกเองไหม
+	let known = "";
+	let asked = false;
 
 	function send(kind, data) { tell(kind, JSON.stringify(data || {})); }
 
@@ -27,11 +43,12 @@ const account = (function () {
 		return "other";
 	}
 
-	async function attempt(work) {
+	// failure แยกว่าอะไรพลาด การโหลดเซฟที่พลาดต้องไม่ไปยกเลิกการออกจากระบบที่กำลังทำอยู่
+	async function attempt(work, failure = "error") {
 		try {
 			await work();
 		} catch (err) {
-			send("error", { what: explain(err) });
+			send(failure, { what: explain(err) });
 		}
 	}
 
@@ -44,9 +61,17 @@ const account = (function () {
 		try {
 			const [app, auth, store] = await Promise.all(["app", "auth", "firestore-lite"].map((part) => import(SDK + part + ".js")));
 			const main = app.initializeApp(CONFIG);
-			sdk = { auth, store, gate: auth.getAuth(main), db: store.getFirestore(main) };
+			sdk = { auth, store, main, gate: auth.getAuth(main), db: store.getFirestore(main) };
 			sdk.gate.languageCode = "th";
 			auth.onAuthStateChanged(sdk.gate, (user) => {
+				const uid = user ? user.uid : "";
+				// อีกแท็บออกจากระบบหรือเปลี่ยนคน โหลดใหม่ ไม่งั้นแท็บนี้จะเขียนน้องของคนเดิมกลับลงเครื่อง
+				if (known && uid !== known && !asked) {
+					location.reload();
+					return;
+				}
+				known = uid;
+				asked = false;
 				if (user) send("user", { uid: user.uid, name: (user.displayName || "").split(" ")[0].slice(0, 16) });
 				else send("ready");
 			});
@@ -62,6 +87,129 @@ const account = (function () {
 		provider.setCustomParameters(options);
 		return provider;
 	}
+
+	function unpack(found) {
+		const d = found.exists() ? found.data() : { rev: 0 };
+		listed = me in (d.phones || {});
+		return { rev: d.rev, save: d.save || "", by: d.by || "", bell: listed };
+	}
+
+	// เวลาของข้อความถัดไปที่ต้องส่ง 0 คือไม่มี หรือไม่มีเครื่องไหนรอรับ
+	function nextBell(bells, phones) {
+		const coming = (bells || []).map((bell) => bell.at).filter((at) => at > Date.now() / 1000);
+		return Object.keys(phones).length && coming.length ? Math.min(...coming) : 0;
+	}
+
+	// วันหนึ่งมีข้อความเดียวจริงๆ แม้เซฟใหม่หลายรอบ: จำอันที่ถึงเวลาไปแล้วของวันนี้ไว้ และตัดอันอื่นของวันนี้ออก
+	function oncePerDay(coming, sent) {
+		const now = Date.now() / 1000;
+		const day = (at) => new Date(at * 1000).toDateString();
+		const rang = sent.filter((bell) => bell.at <= now && day(bell.at) === day(now)).slice(-1);
+		return [...rang, ...coming.filter((bell) => !rang.length || day(bell.at) !== day(now))].slice(0, 4);
+	}
+
+	// แก้รายชื่อเครื่องที่รับข้อความ  change คืน false ถ้าไม่มีอะไรต้องแก้  คืน false ถ้ายังไม่มีเซฟ
+	function changePhones(change) {
+		editing = (async () => {
+			await pushing;
+			let phones = null;
+			await sdk.store.runTransaction(sdk.db, async (step) => {
+				phones = null;
+				const found = await step.get(place());
+				if (!found.exists()) return;
+				phones = { ...found.data().phones };
+				if (change(phones) === false) return;
+				step.update(place(), { phones, next: nextBell(found.data().bells, phones) || sdk.store.deleteField() });
+			});
+			listed = phones !== null && me in phones;
+			return phones !== null;
+		})();
+		return editing;
+	}
+
+	// ลบเครื่องนี้ออกจากรายชื่อ รอการลงทะเบียนที่กำลังบันทึกให้จบก่อน ไม่งั้นจะถูกเขียนกลับทีหลัง
+	async function forget() {
+		silenced++;
+		await editing.catch(() => {});
+		if (listed) await changePhones((phones) => me in phones && delete phones[me]);
+	}
+
+	// เบราว์เซอร์บางครั้งเงียบไปเฉยๆ จึงรอไม่เกินเวลานี้
+	function within(seconds, work) {
+		return Promise.race([work, new Promise((done, fail) => setTimeout(() => fail(new Error("no answer in time")), seconds * 1000))]);
+	}
+
+	// ตัวรับข้อความของเกมนี้ ถ้ามีอยู่แล้วใช้ต่อเลย สั่งติดตั้งซ้ำแล้วบางครั้งไม่ได้คำตอบ
+	async function receiver() {
+		const home = new URL("./", location.href).href;
+		const found = await navigator.serviceWorker.getRegistration(home);
+		return found && found.scope === home ? found : null;
+	}
+
+	// ที่อยู่รับข้อความของเครื่องนี้จาก Firebase
+	async function address() {
+		post = post || await import(SDK + "messaging.js");
+		const worker = await receiver() || await navigator.serviceWorker.register("bell.js");
+		await navigator.serviceWorker.ready;
+		const box = post.getMessaging(sdk.main);
+		return new Promise((done, fail) => {
+			post.onRegistered(box, done);
+			post.register(box, { serviceWorkerRegistration: worker }).catch(fail);
+		});
+	}
+
+	// ลงทะเบียนรับข้อความ แล้วจดที่อยู่ของเครื่องนี้ไว้กับเซฟ  คืนว่าเปิดอยู่ไหม
+	async function answerBell() {
+		const before = silenced;
+		await unhooking;
+		const id = await within(25, address());
+		if (silenced !== before) return false;
+		const there = await changePhones((phones) => {
+			if (silenced !== before) return false;
+			if (phones[me] && phones[me].id === id) return false;
+			phones[me] = { id, at: Math.floor(Date.now() / 1000) };
+			const oldest = Object.keys(phones).sort((a, b) => phones[a].at - phones[b].at);
+			while (oldest.length > 5) delete phones[oldest.shift()];
+		});
+		if (!there) throw new Error("no save yet");
+		return silenced === before;
+	}
+
+	// เครื่องนี้ไม่รับข้อความอีก ไม่ต้องล็อกอินอยู่ก็ทำได้ และทำไม่สำเร็จก็ไม่ขวางงานอื่น
+	// goodbye คือคนนี้ไปแล้ว ยกเลิกช่องรับของเบราว์เซอร์ด้วย  แค่ปิดแจ้งเตือนไม่ทำ เพราะเบราว์เซอร์ให้ขอช่องใหม่ถี่ๆ ไม่ได้
+	function unhookBell(goodbye) {
+		silenced++;
+		renewed = false;
+		unhooking = (async () => {
+			if (!("serviceWorker" in navigator)) return;
+			const worker = await within(8, receiver()).catch(console.warn);
+			if (!worker) return;
+			await within(8, (async () => {
+				post = post || await import(SDK + "messaging.js");
+				const ids = await import(SDK + "installations.js");
+				await post.unregister(post.getMessaging(sdk.main));
+				// ทิ้งเลขรับข้อความ คนต่อไปที่ใช้เครื่องนี้จะได้เลขใหม่
+				await ids.deleteInstallations(ids.getInstallations(sdk.main));
+			})()).catch(console.warn);
+			// ต่อให้ตอนนี้ไม่มีเน็ต ข้อความที่ส่งมาทีหลังก็ไม่ขึ้นเครื่องนี้
+			if (goodbye) await within(8, worker.pushManager.getSubscription().then((box) => box && box.unsubscribe())).catch(console.warn);
+		})();
+		return unhooking;
+	}
+
+	async function ringing(work) {
+		try {
+			send("bell", { on: await work() });
+		} catch (err) {
+			send("bell_error", { what: explain(err) });
+		}
+	}
+
+	// ขออนุญาตแจ้งเตือนได้เฉพาะตอนแตะ
+	document.getElementById("bell").addEventListener("click", async () => {
+		const answer = await Notification.requestPermission();
+		send(answer === "granted" ? "allowed" : "refused");
+	});
 
 	// หน้าต่าง Google ต้องเปิดทันทีในการแตะ ไม่งั้น Safari บังไว้
 	document.getElementById("login").addEventListener("click", () => {
@@ -80,27 +228,64 @@ const account = (function () {
 		attempt(async () => {
 			await opened;
 			await pushing;
-			await sdk.store.deleteDoc(place());
-			// เน็ตสะดุดตรงนี้จะเหลือชื่อกับอีเมลค้างไว้ จึงลองซ้ำ
-			for (let left = 3; ; left--) {
-				try {
-					await sdk.auth.deleteUser(user);
-					break;
-				} catch (err) {
-					if (left === 0) throw err;
-					await new Promise((done) => setTimeout(done, 1500));
-				}
-			}
-			send("erased");
-		});
+			// ถอดตัวรับก่อน ให้สองขั้นที่ลบข้อมูลอยู่ติดกัน
+			await unhookBell(true);
+			localStorage.setItem(ERASING, user.uid);
+			await sdk.store.deleteDoc(sdk.store.doc(sdk.db, "saves", user.uid));
+			await finishErasing(user);
+		}, "erase_error");
 	});
+
+	async function removeLogin(user) {
+		// เน็ตสะดุดตรงนี้จะเหลือชื่อกับอีเมลค้างไว้ จึงลองซ้ำ
+		for (let left = 3; ; left--) {
+			try {
+				asked = true;
+				await sdk.auth.deleteUser(user);
+				break;
+			} catch (err) {
+				// ลบไปแล้วแต่ไม่ได้คำตอบ หรืออีกแท็บลบให้แล้ว
+				const now = sdk.gate.currentUser;
+				if (!now || now.uid !== user.uid) break;
+				asked = false;
+				if (left === 0 || String(err && err.code).includes("recent-login")) throw err;
+				await new Promise((done) => setTimeout(done, 1500));
+			}
+		}
+		localStorage.removeItem(ERASING);
+		send("erased");
+	}
+
+	// เซฟบนบัญชีหายไปแล้ว ถ้าลบล็อกอินไม่สำเร็จต้องบอกว่ายังไม่เสร็จ และเกมจะยังไม่ให้ออกจากระบบ เพราะน้องเหลืออยู่แค่ในเครื่องนี้
+	async function finishErasing(user) {
+		try {
+			await removeLogin(user);
+		} catch (err) {
+			console.warn(err);
+			send("half_erased");
+		}
+	}
+
+	// เซฟถูกลบแล้วแต่ล็อกอินยังอยู่ เพราะปิดแท็บหรือเน็ตหลุดกลางคัน  คืน true เมื่อจัดการแล้ว
+	async function erasedHalfway(found) {
+		const user = sdk.gate.currentUser;
+		if (localStorage.getItem(ERASING) !== user.uid) return false;
+		if (found.exists()) {
+			localStorage.removeItem(ERASING);
+			return false;
+		}
+		await finishErasing(user);
+		return true;
+	}
 
 	document.addEventListener("visibilitychange", () => send(document.hidden ? "hidden" : "shown"));
 
 	return {
-		ready: CONFIG !== null,
+		// เว็บอื่นเอาเกมไปฝังแล้วหลอกให้กดปุ่มบัญชีไม่ได้
+		ready: CONFIG !== null && window.top === window.self,
 		listen(callback) { tell = callback; },
-		start() {
+		start(device) {
+			me = device;
 			if (embedded()) send("error", { what: "embedded" });
 			else attempt(load);
 		},
@@ -111,26 +296,70 @@ const account = (function () {
 		uncover(id) { document.getElementById(id).style.display = "none"; },
 		fetch() {
 			attempt(async () => {
+				const user = sdk.gate.currentUser;
 				const found = await sdk.store.getDoc(place());
-				const d = found.exists() ? found.data() : { rev: 0 };
-				send("save", { rev: d.rev, save: d.save || "", by: d.by || "" });
+				// เปลี่ยนคนระหว่างรอ คำตอบนี้เป็นของบัญชีก่อน
+				if (sdk.gate.currentUser !== user || await erasedHalfway(found)) return;
+				const d = unpack(found);
+				send("save", d);
+				// ที่อยู่รับข้อความของเครื่องเปลี่ยนได้เอง ตรวจใหม่ทุกครั้งที่เปิดเกม
+				if (d.bell && !renewed && Notification.permission === "granted") {
+					renewed = true;
+					answerBell().catch((err) => {
+						console.warn(err);
+						renewed = false;
+					});
+				}
 			});
 		},
-		push(rev, save, by, old) {
+		push(rev, save, by, old, bells) {
+			const coming = JSON.parse(bells);
 			pushing = attempt(async () => {
 				let clash = null;
 				await sdk.store.runTransaction(sdk.db, async (step) => {
 					const found = await step.get(place());
 					const d = found.exists() ? found.data() : { rev: 0 };
-					clash = d.rev === rev ? null : { rev: d.rev, save: d.save || "", by: d.by || "" };
+					clash = d.rev === rev ? null : found;
 					if (clash) return;
-					step.set(place(), { rev: rev + 1, save, by, old: old || d.old || "", at: sdk.store.serverTimestamp() });
+					const phones = d.phones || {};
+					// next เลยเวลาแล้วแปลว่าตัวส่งยังไม่ได้ส่ง และก่อนมีเครื่องรับก็ไม่เคยส่ง
+					const sent = d.next <= Date.now() / 1000 ? [] : (d.bells || []).filter((bell) => Object.values(phones).some((phone) => phone.at <= bell.at));
+					const bells = oncePerDay(coming, sent);
+					const next = nextBell(bells, phones);
+					listed = me in phones;
+					step.set(place(), {
+						rev: rev + 1, save, by, old: old || d.old || "", at: sdk.store.serverTimestamp(),
+						phones, bells, ...(next ? { next } : {}),
+					});
 				});
-				if (clash) send("conflict", clash);
-				else send("pushed", { rev: rev + 1 });
+				if (!clash) send("pushed", { rev: rev + 1 });
+				else if (!await erasedHalfway(clash)) send("conflict", unpack(clash));
 			});
 		},
-		leave() { attempt(() => sdk.auth.signOut(sdk.gate)); },
+		leave() {
+			attempt(async () => {
+				// ออกแล้วเครื่องนี้ต้องไม่ได้ข้อความของน้องบ้านเดิม ลบชื่อเครื่องไม่สำเร็จจึงยังไม่ออก
+				await within(15, forget());
+				asked = true;
+				await sdk.auth.signOut(sdk.gate);
+				unhookBell(true);
+			}, "leave_error");
+		},
+		// iPhone รับแจ้งเตือนได้เฉพาะเกมที่เปิดจากไอคอนบนหน้าจอโฮม
+		canRing() {
+			const apple = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+			if (apple && !navigator.standalone) return "install";
+			if (!("Notification" in window && "serviceWorker" in navigator && "PushManager" in window)) return "none";
+			return Notification.permission === "denied" ? "denied" : "yes";
+		},
+		ring() { ringing(answerBell); },
+		hush() {
+			ringing(async () => {
+				await within(15, forget());
+				await unhookBell();
+				return false;
+			});
+		},
 	};
 }());
 window.account = account;
