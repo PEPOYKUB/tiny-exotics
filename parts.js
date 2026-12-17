@@ -1,7 +1,10 @@
 // ใช้เฉพาะชุดสำหรับ GitHub ซึ่งรับไฟล์ผ่านหน้าเว็บได้ไม่เกิน 25 MB ต่อไฟล์
-// ไฟล์ใหญ่ถูกแบ่งไว้เป็นชิ้น ตรงนี้ต่อกลับให้เกมเห็นเป็นไฟล์เดียว  build.ps1 ใส่รายชื่อชิ้นให้
+// ไฟล์ใหญ่ถูกบีบแล้วแบ่งไว้เป็นชิ้น ตรงนี้ต่อกลับให้เกมเห็นเป็นไฟล์เดียว  build.ps1 ใส่รายชื่อชิ้นให้
 (function () {
-	const PARTS = { "index.pck": ["pck1.bin", "pck2.bin", "pck3.bin"] };
+	const PARTS = {
+		"index.pck": [["pck1.bin?v=5cbe5019"], "application/octet-stream"],
+		"index.wasm": [["wasm.bin?v=169cbaf8"], "application/wasm"],
+	};
 	const real = window.fetch.bind(window);
 
 	function joined(names) {
@@ -32,12 +35,10 @@
 
 	window.fetch = async function (what, options) {
 		const name = String(what.url || what).split("?")[0].split("/").pop();
-		if (name === "index.wasm") {
-			const body = joined(["wasm.bin"]).pipeThrough(new DecompressionStream("gzip"));
-			return new Response(body, { headers: { "Content-Type": "application/wasm" } });
-		}
 		if (PARTS[name]) {
-			return new Response(joined(PARTS[name]), { headers: { "Content-Type": "application/octet-stream" } });
+			const [names, type] = PARTS[name];
+			const body = joined(names).pipeThrough(new DecompressionStream("gzip"));
+			return new Response(body, { headers: { "Content-Type": type } });
 		}
 		return real(what, options);
 	};
