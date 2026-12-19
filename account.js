@@ -53,7 +53,47 @@ const account = (function () {
 	}
 
 	// Google ไม่ให้ล็อกอินในเบราว์เซอร์ที่ฝังอยู่ในแอปอื่น
-	function embedded() { return /Instagram|FBAN|FBAV|FB_IAB|Line\/|MicroMessenger|TikTok|musical_ly|; wv\)/i.test(navigator.userAgent); }
+	// แอปบน iPhone ส่วนใหญ่ไม่บอกชื่อตัวเอง แต่เบราว์เซอร์จริงทุกตัวมีคำว่า Safari/ ส่วนเกมที่วางไว้บนหน้าจอโฮมก็ไม่มีคำนี้ จึงต้องแยกออก
+	// คืน "" คือเบราว์เซอร์จริง "open" คือสั่งแอปให้เปิดข้างนอกได้ "copy" คือทำได้แค่คัดลอกลิงก์
+	const LINE = /\bLine\//i.test(navigator.userAgent);
+	function trapped() {
+		const agent = navigator.userAgent;
+		const home = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+		const named = /Instagram|FBAN|FBAV|FB_IAB|\bLine\/|MicroMessenger|TikTok|musical_ly|Bytedance|\btrill_|; wv\)/i.test(agent);
+		if (!named && (home || !/AppleWebKit/.test(agent) || /Safari\//.test(agent))) return "";
+		return LINE || /Android/.test(agent) ? "open" : "copy";
+	}
+
+	async function copy(text) {
+		try {
+			await navigator.clipboard.writeText(text);
+			return true;
+		} catch (err) {
+			// เบราว์เซอร์ในแอปบางตัวไม่ให้ใช้วิธีใหม่
+			const box = document.createElement("textarea");
+			box.value = text;
+			box.style.cssText = "position:fixed;top:0;left:0;opacity:0;font-size:16px;user-select:text;-webkit-user-select:text";
+			document.body.append(box);
+			box.select();
+			box.setSelectionRange(0, text.length);
+			const done = document.execCommand("copy");
+			box.remove();
+			return done;
+		}
+	}
+
+	// พาออกไปเบราว์เซอร์จริง ถ้าแอปไม่ยอมเปิดให้ ก็คัดลอกลิงก์ไว้ให้แทน
+	document.getElementById("outside").addEventListener("click", async () => {
+		const site = new URL("./", location.href);
+		// คัดลอกไว้ก่อนเลย รอให้รู้ว่าเปิดไม่ได้แล้วค่อยทำ เบราว์เซอร์จะไม่ยอมแล้ว
+		const copied = copy(site.href);
+		const hand = async () => send((await copied) ? "copied" : "uncopied");
+		if (trapped() !== "open") return hand();
+		// LINE เปิดข้างนอกเองเมื่อลิงก์มีคำนี้ แอปอื่นบน Android รับคำสั่งแบบ intent
+		location.href = LINE ? `${site.href}?openExternalBrowser=1`
+			: `intent://${site.host}${site.pathname}#Intent;scheme=https;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;end`;
+		setTimeout(() => document.hidden || hand(), 1500);
+	});
 
 	async function load() {
 		if (sdk || loading) return;
@@ -286,9 +326,9 @@ const account = (function () {
 		listen(callback) { tell = callback; },
 		start(device) {
 			me = device;
-			if (embedded()) send("error", { what: "embedded" });
-			else attempt(load);
+			attempt(load);
 		},
+		trapped,
 		cover(id, x, y, w, h) {
 			const c = document.getElementById("canvas").getBoundingClientRect();
 			document.getElementById(id).style.cssText = `display:block;left:${c.left + x * c.width}px;top:${c.top + y * c.height}px;width:${w * c.width}px;height:${h * c.height}px`;
