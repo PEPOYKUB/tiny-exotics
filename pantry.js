@@ -1,7 +1,7 @@
 // โมเดลของสัตว์แต่ละชนิดแยกเป็นชุด (scripts/stock.gd) เข้าเกมก่อนแล้วค่อยโหลดชุดที่เหลือเงียบๆ
 // ถ้าผู้เล่นต้องใช้ชุดที่ยังไม่มา จอรอจะขึ้นจนกว่าจะได้  build.ps1 ใส่รายการ {ชนิด: [ไฟล์, ขนาด]} ให้
 const pantry = (function () {
-	const LIST = { "campbell": ["more_campbell.bin?v=161a67dc", 1531215], "giant": ["more_giant.bin?v=97faad44", 4575192], "hedgehog": ["more_hedgehog.bin?v=8a3877db", 6447126], "dormouse": ["more_dormouse.bin?v=dc49628b", 7305539], "snake": ["more_snake.bin?v=b7b07b70", 6622527] };
+	const LIST = { "campbell": ["more_campbell.bin?v=161a67dc", 1531215], "giant": ["more_giant.bin?v=97faad44", 4575192], "hedgehog": ["more_hedgehog.bin?v=8a3877db", 6447126], "dormouse": ["more_dormouse.bin?v=988a0189", 10612668], "snake": ["more_snake.bin?v=b7b07b70", 6622527] };
 	const AGAIN = 3000;
 	const jars = {};
 	let engine = null;
