@@ -31,6 +31,46 @@ const account = (function () {
 	let known = "";
 	let asked = false;
 
+	// ไอคอนเกมบนหน้าจอ iPhone เปิดหน้าต่าง Google แล้วไม่ได้คำตอบกลับ จึงเปลี่ยนทั้งหน้าไป Google แทน (dashboard/public/login.html)
+	// เครื่องอื่นเริ่มใช้ทางนี้เมื่อหน้าต่างถูกบังหรือเงียบไป
+	const AWAY = "https://petgame-6bd10.firebaseapp.com/login.html";
+	const TRIP = "tiny-exotics-trip";
+	const PATIENCE = 30000;
+	let detour = navigator.standalone === true;
+	// ใบยืนยันที่ Google ฝากกลับมา ใช้ครั้งเดียว
+	let carried = comeBack();
+
+	// ไป Google ทั้งหน้า  erase คือ uid ที่กำลังขอลบ
+	function goAway(erase = "") {
+		const state = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+		localStorage.setItem(TRIP, JSON.stringify({ state, erase, at: Date.now() }));
+		location.href = `${AWAY}#${state}`;
+	}
+
+	// รับเฉพาะคำตอบของรอบที่เครื่องนี้เป็นคนเริ่มเอง ไม่งั้นลิงก์จากคนอื่นจะพาเข้าบัญชีของเขาได้
+	function comeBack() {
+		if (!location.hash.startsWith("#google=")) return null;
+		const answer = new URLSearchParams(location.hash.slice(1));
+		history.replaceState(null, "", location.pathname + location.search);
+		const trip = JSON.parse(localStorage.getItem(TRIP) || "{}");
+		localStorage.removeItem(TRIP);
+		if (!trip.state || trip.state !== answer.get("state") || Date.now() - trip.at > 1800000) return null;
+		return { token: answer.get("google"), why: answer.get("why") || "other", erase: trip.erase };
+	}
+
+	// หน้าต่าง Google บางครั้งไม่ตอบอะไรเลย รอพอแล้วให้กดใหม่ได้ ซึ่งครั้งหน้าจะไปทั้งหน้า
+	function watch(opened, kind) {
+		const late = setTimeout(() => {
+			detour = true;
+			send(kind, { what: "slow" });
+		}, PATIENCE);
+		const stop = () => clearTimeout(late);
+		opened.then(stop, (err) => {
+			stop();
+			if (explain(err) === "blocked") detour = true;
+		});
+	}
+
 	function send(kind, data) { tell(kind, JSON.stringify(data || {})); }
 
 	function explain(err) {
@@ -39,6 +79,7 @@ const account = (function () {
 		if (code.includes("popup-closed") || code.includes("cancelled-popup")) return "closed";
 		if (code.includes("popup-blocked")) return "blocked";
 		if (code.includes("user-mismatch")) return "mismatch";
+		if (code.includes("resource-exhausted") || code.includes("too-many-requests")) return "full";
 		if (!navigator.onLine || code.includes("network") || code.includes("unavailable") || err instanceof TypeError) return "offline";
 		return "other";
 	}
@@ -48,7 +89,7 @@ const account = (function () {
 		try {
 			await work();
 		} catch (err) {
-			send(failure, { what: explain(err) });
+			send(failure, { what: explain(err), code: String((err && err.code) || "").replace(/^auth\//, "").slice(0, 40) });
 		}
 	}
 
@@ -103,6 +144,12 @@ const account = (function () {
 			const main = app.initializeApp(CONFIG);
 			sdk = { auth, store, main, gate: auth.getAuth(main), db: store.getFirestore(main) };
 			sdk.gate.languageCode = "th";
+			const trip = carried;
+			carried = null;
+			const proof = trip && trip.token ? auth.GoogleAuthProvider.credential(trip.token) : null;
+			if (proof && !trip.erase) await attempt(() => auth.signInWithCredential(sdk.gate, proof));
+			else if (trip && !proof && !trip.erase) send("error", { what: trip.why });
+			let erase = proof && trip.erase;
 			auth.onAuthStateChanged(sdk.gate, (user) => {
 				const uid = user ? user.uid : "";
 				// อีกแท็บออกจากระบบหรือเปลี่ยนคน โหลดใหม่ ไม่งั้นแท็บนี้จะเขียนน้องของคนเดิมกลับลงเครื่อง
@@ -114,6 +161,8 @@ const account = (function () {
 				asked = false;
 				if (user) send("user", { uid: user.uid, name: (user.displayName || "").split(" ")[0].slice(0, 16) });
 				else send("ready");
+				if (erase && erase === uid) eraseWith(user, auth.reauthenticateWithCredential(user, proof));
+				erase = "";
 			});
 		} finally {
 			loading = false;
@@ -254,8 +303,13 @@ const account = (function () {
 	// หน้าต่าง Google ต้องเปิดทันทีในการแตะ ไม่งั้น Safari บังไว้
 	document.getElementById("login").addEventListener("click", () => {
 		if (!sdk) return;
+		if (detour) {
+			send("signing");
+			return goAway();
+		}
 		const opened = sdk.auth.signInWithPopup(sdk.gate, google({ prompt: "select_account" }));
 		send("signing");
+		watch(opened, "error");
 		attempt(() => opened);
 	});
 
@@ -263,10 +317,22 @@ const account = (function () {
 	document.getElementById("erase").addEventListener("click", () => {
 		const user = sdk && sdk.gate.currentUser;
 		if (!user) return;
+		if (detour) {
+			send("erasing");
+			return goAway(user.uid);
+		}
 		const opened = sdk.auth.reauthenticateWithPopup(user, google({ login_hint: user.email || "" }));
+		watch(opened, "erase_error");
+		eraseWith(user, opened);
+	});
+
+	// opened คือคำยืนยันจาก Google ว่าเป็นเจ้าของบัญชีจริง
+	function eraseWith(user, opened) {
 		send("erasing");
 		attempt(async () => {
 			await opened;
+			// ตอบช้าจนเกมบอกไปแล้วว่ายังไม่ได้ลบ ต้องหยุดส่งเซฟอีกครั้งก่อนลบ
+			send("erasing");
 			await pushing;
 			// ถอดตัวรับก่อน ให้สองขั้นที่ลบข้อมูลอยู่ติดกัน
 			await unhookBell(true);
@@ -274,7 +340,7 @@ const account = (function () {
 			await sdk.store.deleteDoc(sdk.store.doc(sdk.db, "saves", user.uid));
 			await finishErasing(user);
 		}, "erase_error");
-	});
+	}
 
 	async function removeLogin(user) {
 		// เน็ตสะดุดตรงนี้จะเหลือชื่อกับอีเมลค้างไว้ จึงลองซ้ำ
@@ -329,6 +395,8 @@ const account = (function () {
 			attempt(load);
 		},
 		trapped,
+		// เพิ่งกลับมาจากหน้า Google ต้องทำต่อให้จบเอง ไม่ต้องรอให้เปิดแผ่นบัญชี
+		returning() { return carried !== null; },
 		cover(id, x, y, w, h) {
 			const c = document.getElementById("canvas").getBoundingClientRect();
 			document.getElementById(id).style.cssText = `display:block;left:${c.left + x * c.width}px;top:${c.top + y * c.height}px;width:${w * c.width}px;height:${h * c.height}px`;

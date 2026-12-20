@@ -2,7 +2,7 @@
 // ไฟล์ใหญ่ถูกบีบแล้วแบ่งไว้เป็นชิ้น ตรงนี้ต่อกลับให้เกมเห็นเป็นไฟล์เดียว  build.ps1 ใส่รายชื่อชิ้นให้
 (function () {
 	const PARTS = {
-		"index.pck": [["pck1.bin?v=91b7d48e"], "application/octet-stream"],
+		"index.pck": [["pck1.bin?v=911edcf3"], "application/octet-stream"],
 		"index.wasm": [["wasm.bin?v=169cbaf8"], "application/wasm"],
 	};
 	const real = window.fetch.bind(window);
