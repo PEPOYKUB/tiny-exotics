@@ -36,12 +36,26 @@ const account = (function () {
 	const AWAY = "https://petgame-6bd10.firebaseapp.com/login.html";
 	const TRIP = "tiny-exotics-trip";
 	const PATIENCE = 30000;
-	let detour = navigator.standalone === true;
+	// บนมือถือ Firebase ไม่ตอบจนกว่าจะโหลดหน้าช่วยเปิดหน้าต่างเสร็จ ถ้าเน็ตช้าหรือถูกบล็อก ปุ่มล็อกอินจะเทาได้เป็นนาที
+	// เกินเวลานี้ให้กดได้เลยโดยไปทั้งหน้า ซึ่งไม่ต้องใช้หน้าช่วยนั้น และเครื่องนี้จะไม่รอมันอีก
+	const PREPARE = 4000;
+	const PLAIN = "tiny-exotics-plain";
+	let detour = navigator.standalone === true || localStorage.getItem(PLAIN) === "1";
 	// ใบยืนยันที่ Google ฝากกลับมา ใช้ครั้งเดียว
 	let carried = comeBack();
 
+	// กดย้อนกลับมาจากหน้า Google บางเบราว์เซอร์คืนเกมในสภาพเดิมที่กำลังรออยู่
+	let away = "";
+	addEventListener("pageshow", (event) => {
+		if (event.persisted && away) send(away, { what: "closed" });
+		away = "";
+	});
+
 	// ไป Google ทั้งหน้า  erase คือ uid ที่กำลังขอลบ
 	function goAway(erase = "") {
+		const kind = erase ? "erase_error" : "error";
+		if (!navigator.onLine) return send(kind, { what: "offline" });
+		away = kind;
 		const state = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 		localStorage.setItem(TRIP, JSON.stringify({ state, erase, at: Date.now() }));
 		location.href = `${AWAY}#${state}`;
@@ -139,10 +153,19 @@ const account = (function () {
 	async function load() {
 		if (sdk || loading) return;
 		loading = true;
+		const late = setTimeout(() => {
+			if (navigator.onLine) localStorage.setItem(PLAIN, "1");
+			detour = true;
+			send("late");
+		}, PREPARE);
 		try {
 			const [app, auth, store] = await Promise.all(["app", "auth", "firestore-lite"].map((part) => import(SDK + part + ".js")));
 			const main = app.initializeApp(CONFIG);
-			sdk = { auth, store, main, gate: auth.getAuth(main), db: store.getFirestore(main) };
+			// แบบไปทั้งหน้าไม่ใช้หน้าช่วยเปิดหน้าต่าง จึงพร้อมทันที
+			const plain = detour || carried !== null;
+			detour = plain;
+			const gate = plain ? auth.initializeAuth(main, { persistence: [auth.indexedDBLocalPersistence, auth.browserLocalPersistence] }) : auth.getAuth(main);
+			sdk = { auth, store, main, gate, db: store.getFirestore(main) };
 			sdk.gate.languageCode = "th";
 			const trip = carried;
 			carried = null;
@@ -151,6 +174,7 @@ const account = (function () {
 			else if (trip && !proof && !trip.erase) send("error", { what: trip.why });
 			let erase = proof && trip.erase;
 			auth.onAuthStateChanged(sdk.gate, (user) => {
+				clearTimeout(late);
 				const uid = user ? user.uid : "";
 				// อีกแท็บออกจากระบบหรือเปลี่ยนคน โหลดใหม่ ไม่งั้นแท็บนี้จะเขียนน้องของคนเดิมกลับลงเครื่อง
 				if (known && uid !== known && !asked) {
@@ -164,6 +188,13 @@ const account = (function () {
 				if (erase && erase === uid) eraseWith(user, auth.reauthenticateWithCredential(user, proof));
 				erase = "";
 			});
+		} catch (err) {
+			clearTimeout(late);
+			detour = true;
+			send("late");
+			if (!navigator.onLine) throw err;
+			console.warn(err);
+			send("error", { what: "slow" });
 		} finally {
 			loading = false;
 		}
@@ -302,7 +333,7 @@ const account = (function () {
 
 	// หน้าต่าง Google ต้องเปิดทันทีในการแตะ ไม่งั้น Safari บังไว้
 	document.getElementById("login").addEventListener("click", () => {
-		if (!sdk) return;
+		if (!sdk && !detour) return;
 		if (detour) {
 			send("signing");
 			return goAway();
