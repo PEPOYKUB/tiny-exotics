@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <!-- โหลดโค้ดและส่งข้อมูลได้เฉพาะที่อยู่ในรายการนี้ -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.gstatic.com https://apis.google.com; connect-src 'self' https://*.googleapis.com https://apis.google.com https://www.gstatic.com https://petgame-6bd10-default-rtdb.asia-southeast1.firebasedatabase.app; frame-src https://petgame-6bd10.firebaseapp.com https://accounts.google.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.gstatic.com https://apis.google.com; connect-src 'self' https://*.googleapis.com https://apis.google.com https://www.gstatic.com https://petgame-6bd10-default-rtdb.asia-southeast1.firebasedatabase.app; frame-src 'self' https://petgame-6bd10.firebaseapp.com https://accounts.google.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#c98a54">
 <title>Tiny Exotics</title>
@@ -43,6 +43,7 @@ html, body { margin: 0; height: 100%; background: #c98a54; overflow: hidden; tou
 	<div id="twine"><i></i><b id="done"></b><u id="bead"></u></div>
 	<div id="notice"></div>
 </div>
+<script src="carry.js"></script>
 <script src="account.js"></script>
 <script src="count.js"></script>
 <script src="pantry.js"></script>
@@ -83,11 +84,12 @@ const nameField = (function () {
 		fail('missing browser features');
 		return;
 	}
-	engine.startGame({
+	// แอปบนหน้าโฮมของ iPhone เปิดครั้งแรก รับน้องจาก Safari มาก่อน (carry.js)
+	carry.ready().then(() => engine.startGame({
 		onProgress(current, total) {
 			pantry.bead(total > 0 ? current / total : 0);
 		},
-	}).then(() => {
+	})).then(() => {
 		// เกมเรียก pantry.open() เองเมื่อฉากพร้อม จอรอจึงหายไปตอนนั้น
 		// แค่เปิดดูแล้วปิดไม่นับ ต้องแตะเล่นก่อน
 		addEventListener('pointerdown', countPlay, { once: true, capture: true });
