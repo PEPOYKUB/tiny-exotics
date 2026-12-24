@@ -24,7 +24,10 @@ html, body { margin: 0; height: 100%; background: #c98a54; overflow: hidden; tou
 #twine b { position: absolute; left: 0; top: 14px; height: 6px; width: 0; background: #7d5635; }
 #twine u { position: absolute; left: 0; top: 3px; width: 28px; height: 28px; margin-left: -14px; border-radius: 50%; background: #b5432f; }
 #name { position: fixed; display: none; border: 0; margin: 0; padding: 0; background: transparent; color: transparent; caret-color: transparent; outline: none; font-size: 16px; text-align: center; }
-#login, #outside, #erase, #bell, #privacy, #support { position: fixed; display: none; border: 0; margin: 0; padding: 0; background: transparent; outline: none; cursor: pointer; }
+#login, #outside, #erase, #bell, #privacy, #support, #install, #share, #save { position: fixed; display: none; border: 0; margin: 0; padding: 0; background: transparent; outline: none; cursor: pointer; }
+#keepsake { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: rgba(42, 26, 18, .9); color: #f8f0dc; font-family: "Leelawadee UI", Thonburi, "Noto Sans Thai", sans-serif; font-size: 18px; font-weight: bold; touch-action: auto; }
+#keepsake img { max-width: 88vw; max-height: 74vh; -webkit-user-select: auto; user-select: auto; -webkit-touch-callout: default; }
+#keepsake p { margin: 0; }
 #notice { display: none; max-width: 300px; margin-top: 26px; font-size: 16px; line-height: 1.6; text-align: center; }
 </style>
 
@@ -36,20 +39,27 @@ html, body { margin: 0; height: 100%; background: #c98a54; overflow: hidden; tou
 <button id="outside" aria-label="เปิดในเบราว์เซอร์"></button>
 <button id="erase" aria-label="ลบบัญชีเลย"></button>
 <button id="bell" aria-label="เปิดแจ้งเตือน"></button>
+<button id="install" aria-label="วางเกมไว้หน้าโฮม"></button>
+<button id="share" aria-label="แชร์รูปน้อง"></button>
+<button id="save" aria-label="บันทึกรูป"></button>
 <a id="privacy" href="privacy.html" target="_blank" rel="noopener" aria-label="นโยบายความเป็นส่วนตัว"></a>
 <a id="support" href="support_qr.png" target="_blank" rel="noopener" aria-label="เปิดรูปคิวอาร์"></a>
+<div id="keepsake"><img id="keepsake_picture" alt="รูปน้อง"><p>แตะรูปค้างไว้เพื่อบันทึก</p><p>แตะตรงนี้เพื่อปิด</p></div>
 <div id="loading">
 	<div id="print"><img src="loading.png" alt=""><p>กำลังปลุกน้อง</p></div>
 	<div id="twine"><i></i><b id="done"></b><u id="bead"></u></div>
 	<div id="notice"></div>
 </div>
-<script src="carry.js"></script>
-<script src="account.js"></script>
-<script src="count.js"></script>
-<script src="pantry.js"></script>
-<script src="textures.js"></script><script src="tabs.js"></script>
-<script src="shaders.js"></script>
-<script src="parts.js"></script><script src="index.js"></script>
+<script src="carry.js?v=cd742782"></script>
+<script src="account.js?v=dd567680"></script>
+<script src="home.js?v=e0a43432"></script>
+<script src="keep.js?v=c290beaa"></script>
+<script src="count.js?v=80261156"></script>
+<script src="pantry.js?v=28664018"></script>
+<script src="textures.js?v=16954e35"></script>
+<script src="tabs.js?v=302423f7"></script>
+<script src="shaders.js?v=35ba00c7"></script>
+<script src="parts.js?v=856df0d5"></script><script src="index.js?v=c430d0e8"></script>
 <script>
 // เกมเรียกใช้จาก scripts/web.gd จอสัมผัสเท่านั้น คอมพิมพ์ในเกมได้เลย
 const nameField = (function () {
@@ -67,8 +77,17 @@ const nameField = (function () {
 	};
 }());
 
+// ปุ่มใสของหน้าเว็บวางทับปุ่มในเกม สำหรับสิ่งที่เบราว์เซอร์ยอมให้ทำเฉพาะตอนแตะ
+window.glass = {
+	cover(id, x, y, w, h) {
+		const c = document.getElementById("canvas").getBoundingClientRect();
+		document.getElementById(id).style.cssText = `display:block;left:${c.left + x * c.width}px;top:${c.top + y * c.height}px;width:${w * c.width}px;height:${h * c.height}px`;
+	},
+	uncover(id) { document.getElementById(id).style.display = "none"; },
+};
+
 (function () {
-	const engine = new Engine({"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":26405220,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
+	const engine = new Engine({"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":29144772,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
 	pantry.setup(engine);
 	const notice = document.getElementById('notice');
 
@@ -79,7 +98,7 @@ const nameField = (function () {
 		notice.textContent = 'เปิดเกมไม่สำเร็จ ลองรีเฟรชหน้านี้ หรือเปิดด้วย Chrome หรือ Safari รุ่นใหม่';
 	}
 
-	document.addEventListener('contextmenu', (e) => e.preventDefault());
+	document.addEventListener('contextmenu', (e) => { if (e.target.id !== 'keepsake_picture') e.preventDefault(); });
 	if (Engine.getMissingFeatures({ threads: false }).length) {
 		fail('missing browser features');
 		return;

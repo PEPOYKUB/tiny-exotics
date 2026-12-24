@@ -27,6 +27,7 @@ const account = (function () {
 	let unhooking = Promise.resolve();
 	// จำไว้ว่ากำลังลบบัญชีไหน ถ้าปิดแท็บกลางคันจะได้ลบต่อให้จบ
 	const ERASING = "tiny-exotics-erasing";
+	const SENT = "tiny-exotics-sent";
 	// ใครล็อกอินอยู่ในแท็บนี้ และแท็บนี้เป็นคนสั่งให้ออกเองไหม
 	let known = "";
 	let asked = false;
@@ -428,11 +429,6 @@ const account = (function () {
 		trapped,
 		// เพิ่งกลับมาจากหน้า Google ต้องทำต่อให้จบเอง ไม่ต้องรอให้เปิดแผ่นบัญชี
 		returning() { return carried !== null; },
-		cover(id, x, y, w, h) {
-			const c = document.getElementById("canvas").getBoundingClientRect();
-			document.getElementById(id).style.cssText = `display:block;left:${c.left + x * c.width}px;top:${c.top + y * c.height}px;width:${w * c.width}px;height:${h * c.height}px`;
-		},
-		uncover(id) { document.getElementById(id).style.display = "none"; },
 		fetch() {
 			attempt(async () => {
 				const user = sdk.gate.currentUser;
@@ -452,7 +448,13 @@ const account = (function () {
 			});
 		},
 		push(rev, save, by, old, bells) {
+			// อีกแท็บเขียนเซฟใหม่กว่านี้แล้ว ของในแท็บนี้เก่า ห้ามส่งทับ
+			if (window.tabGuard && tabGuard.stale()) {
+				if (!document.hidden) location.reload();
+				return;
+			}
 			const coming = JSON.parse(bells);
+			const user = sdk.gate.currentUser;
 			pushing = attempt(async () => {
 				let clash = null;
 				await sdk.store.runTransaction(sdk.db, async (step) => {
@@ -471,10 +473,17 @@ const account = (function () {
 						phones, bells, ...(next ? { next } : {}),
 					});
 				});
-				if (!clash) send("pushed", { rev: rev + 1 });
+				if (!clash) {
+					// ตอนหน้าถูกซ่อน เกมเขียนไฟล์ลงเครื่องไม่ทัน จดตรงนี้ทันทีแทน (account.gd catch_up)
+					try {
+						localStorage.setItem(SENT, JSON.stringify({ uid: user.uid, rev: rev + 1, edits: JSON.parse(save).edits }));
+					} catch (err) { console.warn(err); }
+					send("pushed", { rev: rev + 1 });
+				}
 				else if (!await erasedHalfway(clash)) send("conflict", unpack(clash));
 			});
 		},
+		sent() { return localStorage.getItem(SENT) || ""; },
 		leave() {
 			attempt(async () => {
 				// ออกแล้วเครื่องนี้ต้องไม่ได้ข้อความของน้องบ้านเดิม ลบชื่อเครื่องไม่สำเร็จจึงยังไม่ออก

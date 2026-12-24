@@ -15,6 +15,8 @@ const carry = (function () {
 	const apple = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) || !!test;
 	const home = test ? test === "home" : navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 	let last = "";
+	// รอนานเกินไป เกมเริ่มไปแล้ว ห้ามเขียนเซฟใต้เกมที่กำลังเล่น เปิดครั้งหน้าค่อยลองใหม่
+	let tooLate = false;
 
 	// เปิดฐานข้อมูลเดียวกับที่เกมใช้ (IDBFS ของ Emscripten รุ่น 21) ยังไม่มีก็สร้างแบบเดียวกัน
 	function database() {
@@ -131,7 +133,7 @@ const carry = (function () {
 		if (localStorage.getItem(DONE)) return false;
 		const found = await crumbs();
 		const count = Number(found[NAME] || 0);
-		if (!count) return false;
+		if (!count || tooLate) return false;
 		localStorage.setItem(DONE, "1");
 		const file = await stored();
 		if (file && file.contents) return false;
@@ -140,6 +142,10 @@ const carry = (function () {
 		if (value.length < 2) return false;
 		const data = value[0] === "z" ? await squeeze(bytes(value.slice(1)), "unpack") : bytes(value.slice(1));
 		JSON.parse(new TextDecoder().decode(data));
+		if (tooLate) {
+			localStorage.removeItem(DONE);
+			return false;
+		}
 		await store(data);
 		for (let i = 0; i <= count; i++) bake(NAME + (i < count ? i : ""), "", 0);
 		return true;
@@ -156,7 +162,7 @@ const carry = (function () {
 				document.addEventListener("visibilitychange", keep);
 				return Promise.resolve(false);
 			}
-			const late = new Promise((ok) => setTimeout(() => ok(false), 4000));
+			const late = new Promise((ok) => setTimeout(() => { tooLate = true; ok(false); }, 4000));
 			return Promise.race([bring().catch((err) => { console.warn("carry bring", err); return false; }), late]);
 		},
 		keep,
