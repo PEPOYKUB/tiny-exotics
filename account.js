@@ -31,7 +31,9 @@ const account = (function () {
 	// ใครล็อกอินอยู่ในแท็บนี้ และแท็บนี้เป็นคนสั่งให้ออกเองไหม
 	let known = "";
 	let asked = false;
-
+	// เซฟบนบัญชีมีเครื่องรับแจ้งเตือนอยู่ไหม null คือยังไม่ได้ดู
+	let ringers = null;
+	const RENEWED = "tiny-exotics-renewed";
 	// ไอคอนเกมบนหน้าจอ iPhone เปิดหน้าต่าง Google แล้วไม่ได้คำตอบกลับ จึงเปลี่ยนทั้งหน้าไป Google แทน (dashboard/public/login.html)
 	// เครื่องอื่นเริ่มใช้ทางนี้เมื่อหน้าต่างถูกบังหรือเงียบไป
 	const AWAY = "https://petgame-6bd10.firebaseapp.com/login.html";
@@ -203,6 +205,38 @@ const account = (function () {
 
 	function place() { return sdk.store.doc(sdk.db, "saves", sdk.gate.currentUser.uid); }
 
+	// การส่งแบบปกติคุยกันหลายรอบ หน้าถูกปิดกลางทางแล้วเซฟไม่ถึง (ผู้เล่นแจ้ง 27 ธ.ค. 2026)
+	// จึงส่งคำขอเดียวที่เบราว์เซอร์ส่งต่อให้จนจบแม้ปิดหน้าไปแล้ว (keepalive รับได้ไม่เกิน 64 KB)
+	// กฎบนบัญชีรับเฉพาะเลขรุ่นที่ต่อกันพอดี ถ้าเครื่องอื่นส่งไปก่อนจึงไม่ทับ  คืน false ถ้าไม่สำเร็จ ให้ใช้แบบปกติ
+	async function sendLast(user, rev, save, by) {
+		const name = `projects/${CONFIG.projectId}/databases/(default)/documents`;
+		const body = JSON.stringify({ writes: [{
+			update: { name: `${name}/saves/${user.uid}`, fields: { rev: { integerValue: String(rev + 1) }, save: { stringValue: save }, by: { stringValue: by } } },
+			updateMask: { fieldPaths: ["rev", "save", "by"] },
+			updateTransforms: [{ fieldPath: "at", setToServerValue: "REQUEST_TIME" }],
+			currentDocument: { exists: true },
+		}] });
+		try {
+			const answer = await within(20, fetch(`https://firestore.googleapis.com/v1/${name}:commit`, {
+				method: "POST", credentials: "omit", referrerPolicy: "no-referrer", body,
+				headers: { "Content-Type": "text/plain", Authorization: `Bearer ${await user.getIdToken()}` },
+				keepalive: new Blob([body]).size < 60000,
+			}));
+			return answer.ok;
+		} catch (err) {
+			console.warn(err);
+			return false;
+		}
+	}
+
+	// คอมเปิดเกมค้างไว้บนจอ แล้วไปเล่นในมือถือ พอกลับมาขยับเมาส์ให้ดูเซฟล่าสุดก่อน
+	let touched = Date.now();
+	for (const kind of ["pointermove", "pointerdown", "focus"]) addEventListener(kind, () => {
+		const idle = Date.now() - touched;
+		touched = Date.now();
+		if (idle > 60000 && !document.hidden) send("shown");
+	}, { capture: true, passive: true });
+
 	function google(options) {
 		const provider = new sdk.auth.GoogleAuthProvider();
 		provider.setCustomParameters(options);
@@ -212,6 +246,7 @@ const account = (function () {
 	function unpack(found) {
 		const d = found.exists() ? found.data() : { rev: 0 };
 		listed = me in (d.phones || {});
+		ringers = Object.keys(d.phones || {}).length;
 		return { rev: d.rev, save: d.save || "", by: d.by || "", bell: listed };
 	}
 
@@ -243,6 +278,7 @@ const account = (function () {
 				step.update(place(), { phones, next: nextBell(found.data().bells, phones) || sdk.store.deleteField() });
 			});
 			listed = phones !== null && me in phones;
+			if (phones) ringers = Object.keys(phones).length;
 			return phones !== null;
 		})();
 		return editing;
@@ -416,6 +452,7 @@ const account = (function () {
 		return true;
 	}
 
+	document.addEventListener("visibilitychange", () => { touched = Date.now(); });
 	document.addEventListener("visibilitychange", () => send(document.hidden ? "hidden" : "shown"));
 
 	return {
@@ -432,7 +469,7 @@ const account = (function () {
 		fetch() {
 			attempt(async () => {
 				const user = sdk.gate.currentUser;
-				const found = await sdk.store.getDoc(place());
+				const found = await within(20, sdk.store.getDoc(place()));
 				// เปลี่ยนคนระหว่างรอ คำตอบนี้เป็นของบัญชีก่อน
 				if (sdk.gate.currentUser !== user || await erasedHalfway(found)) return;
 				const d = unpack(found);
@@ -447,6 +484,14 @@ const account = (function () {
 				}
 			});
 		},
+		// เซฟมาจากเกมรุ่นใหม่กว่า โหลดหน้าใหม่ให้เอง ไม่เกินครั้งละ 10 นาที กันวนไม่รู้จบ
+		renew() {
+			if (Date.now() - Number(localStorage.getItem(RENEWED) || 0) < 600000) return false;
+			localStorage.setItem(RENEWED, String(Date.now()));
+			// รอให้เกมเขียนเซฟลงเครื่องก่อน
+			setTimeout(() => location.reload(), 1500);
+			return true;
+		},
 		push(rev, save, by, old, bells) {
 			// อีกแท็บเขียนเซฟใหม่กว่านี้แล้ว ของในแท็บนี้เก่า ห้ามส่งทับ
 			if (window.tabGuard && tabGuard.stale()) {
@@ -457,7 +502,9 @@ const account = (function () {
 			const user = sdk.gate.currentUser;
 			pushing = attempt(async () => {
 				let clash = null;
-				await sdk.store.runTransaction(sdk.db, async (step) => {
+				// มีเครื่องรับแจ้งเตือน ต้องคิดข้อความใหม่ด้วย จึงใช้แบบปกติ
+				const quick = rev > 0 && !old && ringers === 0 && await sendLast(user, rev, save, by);
+				if (!quick) await within(30, sdk.store.runTransaction(sdk.db, async (step) => {
 					const found = await step.get(place());
 					const d = found.exists() ? found.data() : { rev: 0 };
 					clash = d.rev === rev ? null : found;
@@ -468,11 +515,12 @@ const account = (function () {
 					const bells = oncePerDay(coming, sent);
 					const next = nextBell(bells, phones);
 					listed = me in phones;
+					ringers = Object.keys(phones).length;
 					step.set(place(), {
 						rev: rev + 1, save, by, old: old || d.old || "", at: sdk.store.serverTimestamp(),
 						phones, bells, ...(next ? { next } : {}),
 					});
-				});
+				}));
 				if (!clash) {
 					// ตอนหน้าถูกซ่อน เกมเขียนไฟล์ลงเครื่องไม่ทัน จดตรงนี้ทันทีแทน (account.gd catch_up)
 					try {
