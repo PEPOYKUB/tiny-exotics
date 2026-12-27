@@ -16,6 +16,9 @@
     if (stale && !document.hidden) location.reload();
   });
 
+  // บอกที่อื่นว่าของตัวเองเก่าแล้ว
+  const mark = () => { try { localStorage.setItem(KEY, me + ":" + ++count); } catch (e) {} };
+
   const ours = (store) => {
     try { return store.transaction.db.name === "/userfs"; } catch (e) { return false; }
   };
@@ -30,12 +33,12 @@
           if (!document.hidden) location.reload();
           throw new DOMException("ข้อมูลในแท็บนี้เก่าแล้ว", "AbortError");
         }
-        try { localStorage.setItem(KEY, me + ":" + ++count); } catch (e) {}
+        mark();
       }
       return original.apply(this, args);
     };
   };
   guard("put");
   guard("delete");
-  window.tabGuard = { stale: () => stale };
+  window.tabGuard = { stale: () => stale, mark };
 })();

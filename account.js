@@ -34,6 +34,11 @@ const account = (function () {
 	// เซฟบนบัญชีมีเครื่องรับแจ้งเตือนอยู่ไหม null คือยังไม่ได้ดู
 	let ringers = null;
 	const RENEWED = "tiny-exotics-renewed";
+	// เบราว์เซอร์นี้เคยล็อกอินอยู่ จำแยกจากไฟล์ของเกม ไฟล์หายแล้วจะได้ยังตามน้องจากบัญชีกลับมา
+	const MEMBER = "tiny-exotics-member";
+	const NAGGED = "tiny-exotics-nagged";
+	// แอปบนหน้าโฮม iPhone ได้น้องมาจาก Safari (carry.js) แต่การล็อกอินไม่ได้ตามมาด้วย ผู้เล่นนึกว่ายังล็อกอินอยู่
+	const CARRIED = "tiny-exotics-carried";
 	// ไอคอนเกมบนหน้าจอ iPhone เปิดหน้าต่าง Google แล้วไม่ได้คำตอบกลับ จึงเปลี่ยนทั้งหน้าไป Google แทน (dashboard/public/login.html)
 	// เครื่องอื่นเริ่มใช้ทางนี้เมื่อหน้าต่างถูกบังหรือเงียบไป
 	const AWAY = "https://petgame-6bd10.firebaseapp.com/login.html";
@@ -153,6 +158,23 @@ const account = (function () {
 		setTimeout(() => document.hidden || hand(), 1500);
 	});
 
+	// หลุดจากบัญชีโดยไม่ได้กดออกเอง ควรบอกไหม  วันละครั้งพอ
+	function nag() {
+		if (asked) return false;
+		localStorage.removeItem(MEMBER);
+		if (localStorage.getItem(CARRIED)) localStorage.setItem(CARRIED, "asked");
+		const today = new Date().toDateString();
+		if (localStorage.getItem(NAGGED) === today) return false;
+		localStorage.setItem(NAGGED, today);
+		return true;
+	}
+
+	// พอให้รู้ว่าเป็นบัญชีไหน คนที่มีหลายบัญชีจะได้ไม่ล็อกอินผิดอัน
+	function hint(mail) {
+		const [who, where] = String(mail || "").split("@");
+		return where ? `${who.slice(0, 3)}...@${where}` : "";
+	}
+
 	async function load() {
 		if (sdk || loading) return;
 		loading = true;
@@ -185,9 +207,14 @@ const account = (function () {
 					return;
 				}
 				known = uid;
+				if (user) {
+					localStorage.setItem(MEMBER, "1");
+					send("user", { uid: user.uid, name: (user.displayName || "").split(" ")[0].slice(0, 16), mail: hint(user.email) });
+				} else {
+					if (asked) localStorage.removeItem(MEMBER);
+					send("ready", { nag: nag() });
+				}
 				asked = false;
-				if (user) send("user", { uid: user.uid, name: (user.displayName || "").split(" ")[0].slice(0, 16) });
-				else send("ready");
 				if (erase && erase === uid) eraseWith(user, auth.reauthenticateWithCredential(user, proof));
 				erase = "";
 			});
@@ -464,6 +491,7 @@ const account = (function () {
 			attempt(load);
 		},
 		trapped,
+		member() { return localStorage.getItem(MEMBER) === "1" || localStorage.getItem(CARRIED) === "1"; },
 		// เพิ่งกลับมาจากหน้า Google ต้องทำต่อให้จบเอง ไม่ต้องรอให้เปิดแผ่นบัญชี
 		returning() { return carried !== null; },
 		fetch() {
@@ -524,7 +552,7 @@ const account = (function () {
 				if (!clash) {
 					// ตอนหน้าถูกซ่อน เกมเขียนไฟล์ลงเครื่องไม่ทัน จดตรงนี้ทันทีแทน (account.gd catch_up)
 					try {
-						localStorage.setItem(SENT, JSON.stringify({ uid: user.uid, rev: rev + 1, edits: JSON.parse(save).edits }));
+						localStorage.setItem(SENT, JSON.stringify({ uid: user.uid, rev: rev + 1, edits: JSON.parse(save).edits, by }));
 					} catch (err) { console.warn(err); }
 					send("pushed", { rev: rev + 1 });
 				}
